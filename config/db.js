@@ -3,11 +3,11 @@ const dotenv = require('dotenv');
 
 dotenv.config();
 
-const dbHost = (process.env.DB_HOST || 'localhost').trim();
-const dbUser = (process.env.DB_USER || 'root').trim();
-const dbPassword = process.env.DB_PASSWORD !== undefined ? process.env.DB_PASSWORD : 'root';
-const dbName = (process.env.DB_NAME || 'chat_app_db').trim();
-const dbPort = parseInt(process.env.DB_PORT, 10) || 3306;
+const dbHost = (process.env.DB_HOST || 'brdiq82f23xiza23trif-mysql.services.clever-cloud.com').trim();
+const dbUser = (process.env.DB_USER || 'uujrs6kw65qfkqif').trim();
+const dbPassword = process.env.DB_PASSWORD !== undefined ? process.env.DB_PASSWORD : '34LhwMWRxuGTlrLy5Wz';
+const dbName = (process.env.DB_NAME || 'brdiq82f23xiza23trif').trim();
+const dbPort = parseInt(process.env.DB_PORT, 10) || 22210;
 
 const pool = mysql.createPool({
   host: dbHost,
