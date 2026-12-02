@@ -52,8 +52,12 @@ exports.login = async (req, res) => {
       }
     });
   } catch (error) {
-    console.error('Login error:', error);
-    return res.status(500).json({ success: false, message: 'Internal server error during login.' });
+    console.error('Login error:', error.code || error.message, error);
+    return res.status(500).json({
+      success: false,
+      message: 'Internal server error during login.',
+      errorCode: error.code || undefined
+    });
   }
 };
 

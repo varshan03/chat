@@ -3,15 +3,24 @@ const dotenv = require('dotenv');
 
 dotenv.config();
 
+const dbHost = (process.env.DB_HOST || 'localhost').trim();
+const dbUser = (process.env.DB_USER || 'root').trim();
+const dbPassword = process.env.DB_PASSWORD !== undefined ? process.env.DB_PASSWORD : 'root';
+const dbName = (process.env.DB_NAME || 'chat_app_db').trim();
+const dbPort = parseInt(process.env.DB_PORT, 10) || 3306;
+
 const pool = mysql.createPool({
-  host: process.env.DB_HOST || 'localhost',
-  user: process.env.DB_USER || 'root',
-  password: process.env.DB_PASSWORD || 'root',
-  database: process.env.DB_NAME || 'chat_app_db',
-  port: parseInt(process.env.DB_PORT, 10) || 3306,
+  host: dbHost,
+  user: dbUser,
+  password: dbPassword,
+  database: dbName,
+  port: dbPort,
   waitForConnections: true,
-  connectionLimit: 15,
+  connectionLimit: parseInt(process.env.DB_CONNECTION_LIMIT, 10) || 5,
   queueLimit: 0,
+  enableKeepAlive: true,
+  keepAliveInitialDelay: 10000,
+  connectTimeout: 10000,
   charset: 'utf8mb4'
 });
 
@@ -19,10 +28,10 @@ const pool = mysql.createPool({
 async function testConnection() {
   try {
     const connection = await pool.getConnection();
-    console.log(`[Database] Connected to MySQL database "${process.env.DB_NAME || 'chat_app_db'}" successfully.`);
+    console.log(`[Database] Connected to MySQL database "${dbName}" at ${dbHost}:${dbPort} successfully.`);
     connection.release();
   } catch (err) {
-    console.error('[Database] Error connecting to MySQL:', err.message);
+    console.error(`[Database] Error connecting to MySQL (${dbHost}:${dbPort}):`, err.code || err.message);
   }
 }
 

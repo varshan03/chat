@@ -13,6 +13,7 @@ const userRoutes = require('./routes/userRoutes');
 const messageRoutes = require('./routes/messageRoutes');
 const uploadRoutes = require('./routes/uploadRoutes');
 const callRoutes = require('./routes/callRoutes');
+const pool = require('./config/db');
 const { initSocket } = require('./socket');
 
 const app = express();
@@ -24,14 +25,14 @@ const CLIENT_URL = process.env.CLIENT_URL || 'http://localhost:3000';
 // Setup Socket.IO with CORS
 const io = new Server(server, {
   cors: {
-    origin: '*',
+    origin: true,
     methods: ['GET', 'POST', 'PUT', 'DELETE'],
     credentials: true
   }
 });
 
 // Middleware
-app.use(cors({ origin: '*', credentials: true }));
+app.use(cors({ origin: true, credentials: true }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
@@ -44,6 +45,15 @@ if (!fs.existsSync(uploadsPath)) {
 // Serve uploaded files statically
 app.use('/uploads', express.static(uploadsPath));
 
+// Root status endpoint
+app.get('/', (req, res) => {
+  res.status(200).json({
+    success: true,
+    message: 'Chat App Backend Server is running.',
+    health: '/api/health'
+  });
+});
+
 // API Routes
 app.use('/api/auth', authRoutes);
 app.use('/api/users', userRoutes);
@@ -51,9 +61,27 @@ app.use('/api/messages', messageRoutes);
 app.use('/api/upload', uploadRoutes);
 app.use('/api/calls', callRoutes);
 
-// Health check endpoint
-app.get('/api/health', (req, res) => {
-  res.status(200).json({ status: 'ok', timestamp: new Date() });
+// Health check endpoint (includes live DB check)
+app.get('/api/health', async (req, res) => {
+  try {
+    await pool.query('SELECT 1');
+    res.status(200).json({
+      status: 'ok',
+      database: 'connected',
+      timestamp: new Date()
+    });
+  } catch (err) {
+    res.status(503).json({
+      status: 'error',
+      database: 'disconnected',
+      code: err.code || 'DB_ERROR',
+      hint:
+        !process.env.DB_HOST
+          ? 'DB_HOST environment variable is not set (falling back to localhost).'
+          : 'Check DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, and DB_NAME.',
+      timestamp: new Date()
+    });
+  }
 });
 
 // Initialize Socket.IO events
