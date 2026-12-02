@@ -15,6 +15,7 @@ const uploadRoutes = require('./routes/uploadRoutes');
 const callRoutes = require('./routes/callRoutes');
 const pool = require('./config/db');
 const { initSocket } = require('./socket');
+const { startDailyCleanupScheduler } = require('./jobs/dailyCleanup');
 
 const app = express();
 const server = http.createServer(app);
@@ -86,6 +87,9 @@ app.get('/api/health', async (req, res) => {
 
 // Initialize Socket.IO events
 initSocket(io);
+
+// Start automatic daily cleanup for old chats & call history
+startDailyCleanupScheduler();
 
 // Global Error Handler
 app.use((err, req, res, next) => {
