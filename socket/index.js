@@ -325,4 +325,14 @@ function initSocket(io) {
   });
 }
 
-module.exports = { initSocket };
+function emitToUser(io, userId, event, payload) {
+  if (!io) return false;
+  const sockets = userSockets.get(parseInt(userId, 10));
+  if (!sockets || sockets.size === 0) return false;
+  for (const sId of sockets) {
+    io.to(sId).emit(event, payload);
+  }
+  return true;
+}
+
+module.exports = { initSocket, emitToUser };

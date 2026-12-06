@@ -87,6 +87,7 @@ app.get('/api/health', async (req, res) => {
 
 // Initialize Socket.IO events
 initSocket(io);
+app.set('io', io);
 
 // Start automatic daily cleanup for old chats & call history
 startDailyCleanupScheduler();

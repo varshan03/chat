@@ -1,4 +1,5 @@
 const pool = require('../config/db');
+const { emitToUser } = require('../socket');
 
 // Helper to get or create conversation
 async function getOrCreateConversation(userA, userB) {
@@ -160,6 +161,11 @@ exports.sendMessage = async (req, res) => {
       deleted_for_everyone: false,
       created_at: new Date()
     };
+
+    const io = req.app.get('io');
+    if (io) {
+      emitToUser(io, receiver_id, 'receive_message', message);
+    }
 
     return res.status(201).json({ success: true, message });
   } catch (error) {
