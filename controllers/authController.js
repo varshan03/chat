@@ -28,8 +28,10 @@ exports.login = async (req, res) => {
       return res.status(401).json({ success: false, message: 'Invalid username or password.' });
     }
 
-    // Set online
-    await pool.query('UPDATE users SET is_online = TRUE, last_seen = NOW() WHERE id = ?', [user.id]);
+    // Set online without blocking the login response
+    pool
+      .query('UPDATE users SET is_online = TRUE, last_seen = NOW() WHERE id = ?', [user.id])
+      .catch((err) => console.error('Online status update error:', err.message));
 
     const token = jwt.sign(
       { id: user.id, username: user.username, display_name: user.display_name },
