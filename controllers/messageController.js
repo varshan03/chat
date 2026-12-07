@@ -253,3 +253,54 @@ exports.markSeen = async (req, res) => {
     return res.status(500).json({ success: false, message: 'Failed to mark messages as seen.' });
   }
 };
+
+// DELETE /api/messages/clear/:userId
+// Clears all messages in a conversation (for current user or for everyone)
+exports.clearChat = async (req, res) => {
+  try {
+    const currentUserId = req.user.id;
+    const targetUserId = parseInt(req.params.userId, 10);
+    const mode = req.body?.mode || req.query?.mode || 'me'; // 'me' | 'everyone'
+
+    if (isNaN(targetUserId) || targetUserId === currentUserId) {
+      return res.status(400).json({ success: false, message: 'Invalid target user.' });
+    }
+
+    const u1 = Math.min(currentUserId, targetUserId);
+    const u2 = Math.max(currentUserId, targetUserId);
+
+    const [convoRows] = await pool.query(
+      'SELECT id FROM conversations WHERE user1_id = ? AND user2_id = ?',
+      [u1, u2]
+    );
+
+    if (convoRows.length === 0) {
+      return res.status(200).json({ success: true, message: 'Chat cleared.', mode });
+    }
+
+    const conversationId = convoRows[0].id;
+
+    if (mode === 'everyone') {
+      await pool.query('DELETE FROM messages WHERE conversation_id = ?', [conversationId]);
+
+      const io = req.app.get('io');
+      if (io) {
+        emitToUser(io, targetUserId, 'chat_cleared', { userId: currentUserId });
+      }
+    } else {
+      await pool.query(
+        'UPDATE messages SET deleted_by_sender = TRUE WHERE conversation_id = ? AND sender_id = ?',
+        [conversationId, currentUserId]
+      );
+      await pool.query(
+        'UPDATE messages SET deleted_by_receiver = TRUE WHERE conversation_id = ? AND receiver_id = ?',
+        [conversationId, currentUserId]
+      );
+    }
+
+    return res.status(200).json({ success: true, message: 'Chat cleared.', mode });
+  } catch (error) {
+    console.error('clearChat error:', error);
+    return res.status(500).json({ success: false, message: 'Failed to clear chat.' });
+  }
+};
