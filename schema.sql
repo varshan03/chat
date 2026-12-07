@@ -39,7 +39,7 @@ CREATE TABLE IF NOT EXISTS messages (
   sender_id INT NOT NULL,
   receiver_id INT NOT NULL,
   content TEXT,
-  type ENUM('text', 'image', 'file', 'audio') DEFAULT 'text',
+  type ENUM('text', 'image', 'video', 'file', 'audio') DEFAULT 'text',
   file_url VARCHAR(500) DEFAULT NULL,
   reply_to_id INT DEFAULT NULL,
   status ENUM('sent', 'delivered', 'seen') DEFAULT 'sent',

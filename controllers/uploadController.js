@@ -27,7 +27,7 @@ const fileFilter = (req, file, cb) => {
 const upload = multer({
   storage: storage,
   fileFilter: fileFilter,
-  limits: { fileSize: 25 * 1024 * 1024 } // 25 MB max
+  limits: { fileSize: 50 * 1024 * 1024 } // 50 MB max for video/media
 });
 
 const handleUpload = (req, res) => {
@@ -36,11 +36,13 @@ const handleUpload = (req, res) => {
       return res.status(400).json({ success: false, message: 'No file uploaded.' });
     }
 
-    const mime = req.file.mimetype;
+    const mime = req.file.mimetype || '';
     let type = 'file';
 
     if (mime.startsWith('image/')) {
       type = 'image';
+    } else if (mime.startsWith('video/')) {
+      type = 'video';
     } else if (mime.startsWith('audio/') || mime.includes('webm') || mime.includes('ogg')) {
       type = 'audio';
     }

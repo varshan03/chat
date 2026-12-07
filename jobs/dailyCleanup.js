@@ -12,7 +12,8 @@ const EXPIRE_INTERVAL_MS = 30 * 1000; // Disappearing messages check every 30 se
 async function ensureDisappearColumns() {
   const alterations = [
     'ALTER TABLE conversations ADD COLUMN disappear_minutes INT DEFAULT NULL',
-    'ALTER TABLE messages ADD COLUMN expires_at DATETIME DEFAULT NULL'
+    'ALTER TABLE messages ADD COLUMN expires_at DATETIME DEFAULT NULL',
+    "ALTER TABLE messages MODIFY COLUMN type ENUM('text', 'image', 'video', 'file', 'audio') DEFAULT 'text'"
   ];
 
   for (const sql of alterations) {
