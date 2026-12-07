@@ -33,13 +33,14 @@ exports.getUsers = async (req, res) => {
         if (convoRows.length > 0) {
           const convoId = convoRows[0].id;
 
-          // Get last message that isn't deleted for current user
+          // Get last message that isn't deleted for current user or expired
           const [msgRows] = await pool.query(
             `SELECT id, sender_id, receiver_id, content, type, file_url, status, deleted_for_everyone, created_at
              FROM messages
              WHERE conversation_id = ?
                AND NOT (sender_id = ? AND deleted_by_sender = TRUE)
                AND NOT (receiver_id = ? AND deleted_by_receiver = TRUE)
+               AND (expires_at IS NULL OR expires_at > NOW())
              ORDER BY created_at DESC, id DESC
              LIMIT 1`,
             [convoId, currentUserId, currentUserId]

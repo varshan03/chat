@@ -106,15 +106,22 @@ function initSocket(io) {
 
         const conversationId = await getOrCreateConversation(userId, targetUserId);
 
+        const [convoMeta] = await pool.query(
+          'SELECT disappear_minutes FROM conversations WHERE id = ?',
+          [conversationId]
+        );
+        const disappearMinutes = convoMeta.length > 0 ? convoMeta[0].disappear_minutes : null;
+        const expiresAt = disappearMinutes ? new Date(Date.now() + disappearMinutes * 60 * 1000) : null;
+
         // Check if recipient is currently online
         const isRecipientOnline = userSockets.has(targetUserId) && userSockets.get(targetUserId).size > 0;
         const initialStatus = isRecipientOnline ? 'delivered' : 'sent';
 
         const [result] = await pool.query(
           `INSERT INTO messages 
-            (conversation_id, sender_id, receiver_id, content, type, file_url, reply_to_id, status, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
-          [conversationId, userId, targetUserId, content || '', type, file_url, reply_to_id, initialStatus]
+            (conversation_id, sender_id, receiver_id, content, type, file_url, reply_to_id, status, expires_at, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
+          [conversationId, userId, targetUserId, content || '', type, file_url, reply_to_id, initialStatus, expiresAt]
         );
 
         const messageId = result.insertId;
@@ -141,6 +148,7 @@ function initSocket(io) {
           reply_to: replyInfo,
           status: initialStatus,
           deleted_for_everyone: false,
+          expires_at: expiresAt,
           created_at: new Date()
         };
 

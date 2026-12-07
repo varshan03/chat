@@ -3,14 +3,87 @@ const path = require('path');
 const pool = require('../config/db');
 
 const RETENTION_DAYS = parseInt(process.env.CHAT_RETENTION_DAYS, 10) || 1;
-const CLEANUP_INTERVAL_MS = 60 * 60 * 1000; // Check every 1 hour
+const CLEANUP_INTERVAL_MS = 60 * 60 * 1000; // Daily retention check every 1 hour
+const EXPIRE_INTERVAL_MS = 30 * 1000; // Disappearing messages check every 30 seconds
+
+/**
+ * Ensures disappearing-message columns exist in MySQL (safe idempotent migration).
+ */
+async function ensureDisappearColumns() {
+  const alterations = [
+    'ALTER TABLE conversations ADD COLUMN disappear_minutes INT DEFAULT NULL',
+    'ALTER TABLE messages ADD COLUMN expires_at DATETIME DEFAULT NULL'
+  ];
+
+  for (const sql of alterations) {
+    try {
+      await pool.query(sql);
+    } catch (err) {
+      if (err.code !== 'ER_DUP_FIELDNAME') {
+        console.error('[Migration] Column check warning:', err.code || err.message);
+      }
+    }
+  }
+}
+
+/**
+ * Deletes uploaded files that belonged to deleted/expired messages (preserving user avatars).
+ */
+async function cleanupUploadedFiles(fileRows) {
+  if (!fileRows || fileRows.length === 0) return;
+
+  const [avatarRows] = await pool.query(
+    `SELECT avatar FROM users WHERE avatar LIKE '/uploads/%'`
+  );
+  const protectedAvatars = new Set(avatarRows.map((r) => r.avatar));
+  const uploadsDir = path.join(__dirname, '..', 'uploads');
+
+  for (const row of fileRows) {
+    if (protectedAvatars.has(row.file_url)) continue;
+    const fileName = path.basename(row.file_url);
+    const filePath = path.join(uploadsDir, fileName);
+    if (fs.existsSync(filePath)) {
+      fs.unlink(filePath, (err) => {
+        if (err) console.error('[Cleanup] Failed to remove file:', fileName, err.message);
+      });
+    }
+  }
+}
+
+/**
+ * Deletes disappearing messages whose expires_at timestamp has passed.
+ */
+async function runExpiredMessageCleanup() {
+  try {
+    const [expiredFiles] = await pool.query(
+      `SELECT DISTINCT file_url
+       FROM messages
+       WHERE expires_at IS NOT NULL
+         AND expires_at <= NOW()
+         AND file_url IS NOT NULL
+         AND file_url LIKE '/uploads/%'`
+    );
+
+    const [res] = await pool.query(
+      `DELETE FROM messages WHERE expires_at IS NOT NULL AND expires_at <= NOW()`
+    );
+
+    if (res.affectedRows > 0) {
+      await cleanupUploadedFiles(expiredFiles);
+      console.log(`[Disappear] Removed ${res.affectedRows} expired disappearing message(s).`);
+    }
+  } catch (error) {
+    if (error.code !== 'ER_BAD_FIELD_ERROR') {
+      console.error('[Disappear] Cleanup error:', error.code || error.message);
+    }
+  }
+}
 
 /**
  * Deletes chat messages, attached uploaded files, and call history older than RETENTION_DAYS (default 1 day).
  */
 async function runDailyCleanup() {
   try {
-    // 1. Find uploaded files from messages that are about to be deleted
     const [oldFiles] = await pool.query(
       `SELECT DISTINCT file_url
        FROM messages
@@ -20,37 +93,17 @@ async function runDailyCleanup() {
       [RETENTION_DAYS]
     );
 
-    // 2. Delete old messages
     const [msgResult] = await pool.query(
       `DELETE FROM messages WHERE created_at < NOW() - INTERVAL ? DAY`,
       [RETENTION_DAYS]
     );
 
-    // 3. Delete old call history records
     const [callResult] = await pool.query(
       `DELETE FROM calls WHERE created_at < NOW() - INTERVAL ? DAY`,
       [RETENTION_DAYS]
     );
 
-    // 4. Clean up orphaned uploaded files (skip any file still used as a user avatar)
-    if (oldFiles.length > 0) {
-      const [avatarRows] = await pool.query(
-        `SELECT avatar FROM users WHERE avatar LIKE '/uploads/%'`
-      );
-      const protectedAvatars = new Set(avatarRows.map((r) => r.avatar));
-      const uploadsDir = path.join(__dirname, '..', 'uploads');
-
-      for (const row of oldFiles) {
-        if (protectedAvatars.has(row.file_url)) continue;
-        const fileName = path.basename(row.file_url);
-        const filePath = path.join(uploadsDir, fileName);
-        if (fs.existsSync(filePath)) {
-          fs.unlink(filePath, (err) => {
-            if (err) console.error('[Cleanup] Failed to remove file:', fileName, err.message);
-          });
-        }
-      }
-    }
+    await cleanupUploadedFiles(oldFiles);
 
     console.log(
       `[Cleanup] Removed ${msgResult.affectedRows} message(s) and ${callResult.affectedRows} call(s) older than ${RETENTION_DAYS} day(s).`
@@ -67,16 +120,26 @@ async function runDailyCleanup() {
 }
 
 /**
- * Starts the automatic daily cleanup job (runs 5s after startup, then every hour).
+ * Starts the automatic daily cleanup + disappearing message expiration schedulers.
  */
 function startDailyCleanupScheduler() {
-  setTimeout(() => {
+  ensureDisappearColumns().then(() => {
+    runExpiredMessageCleanup();
     runDailyCleanup();
-  }, 5000);
+  });
+
+  setInterval(() => {
+    runExpiredMessageCleanup();
+  }, EXPIRE_INTERVAL_MS);
 
   return setInterval(() => {
     runDailyCleanup();
   }, CLEANUP_INTERVAL_MS);
 }
 
-module.exports = { runDailyCleanup, startDailyCleanupScheduler };
+module.exports = {
+  ensureDisappearColumns,
+  runExpiredMessageCleanup,
+  runDailyCleanup,
+  startDailyCleanupScheduler
+};

@@ -38,17 +38,24 @@ exports.getMessages = async (req, res) => {
 
     const conversationId = await getOrCreateConversation(currentUserId, targetUserId);
 
+    const [convoMeta] = await pool.query(
+      'SELECT disappear_minutes FROM conversations WHERE id = ?',
+      [conversationId]
+    );
+    const disappearMinutes = convoMeta.length > 0 ? convoMeta[0].disappear_minutes : null;
+
     // Build query with optional pagination (load older messages)
     let query = `
       SELECT 
         m.id, m.conversation_id, m.sender_id, m.receiver_id, m.content, m.type, m.file_url,
-        m.reply_to_id, m.status, m.deleted_for_everyone, m.created_at,
+        m.reply_to_id, m.status, m.deleted_for_everyone, m.expires_at, m.created_at,
         r.content AS reply_content, r.type AS reply_type, r.sender_id AS reply_sender_id
       FROM messages m
       LEFT JOIN messages r ON m.reply_to_id = r.id
       WHERE m.conversation_id = ?
         AND NOT (m.sender_id = ? AND m.deleted_by_sender = TRUE)
         AND NOT (m.receiver_id = ? AND m.deleted_by_receiver = TRUE)
+        AND (m.expires_at IS NULL OR m.expires_at > NOW())
     `;
 
     const params = [conversationId, currentUserId, currentUserId];
@@ -83,6 +90,7 @@ exports.getMessages = async (req, res) => {
         } : null,
         status: m.status,
         deleted_for_everyone: isDeleted,
+        expires_at: m.expires_at,
         created_at: m.created_at
       };
     });
@@ -101,6 +109,7 @@ exports.getMessages = async (req, res) => {
     return res.status(200).json({
       success: true,
       conversation_id: conversationId,
+      disappear_minutes: disappearMinutes,
       messages: formatted,
       has_more: rows.length === limit
     });
@@ -123,6 +132,13 @@ exports.sendMessage = async (req, res) => {
 
     const conversationId = await getOrCreateConversation(senderId, receiver_id);
 
+    const [convoMeta] = await pool.query(
+      'SELECT disappear_minutes FROM conversations WHERE id = ?',
+      [conversationId]
+    );
+    const disappearMinutes = convoMeta.length > 0 ? convoMeta[0].disappear_minutes : null;
+    const expiresAt = disappearMinutes ? new Date(Date.now() + disappearMinutes * 60 * 1000) : null;
+
     // Check receiver online status
     const [receiverRows] = await pool.query('SELECT is_online FROM users WHERE id = ?', [receiver_id]);
     const isOnline = receiverRows.length > 0 && Boolean(receiverRows[0].is_online);
@@ -130,9 +146,9 @@ exports.sendMessage = async (req, res) => {
 
     const [result] = await pool.query(
       `INSERT INTO messages 
-        (conversation_id, sender_id, receiver_id, content, type, file_url, reply_to_id, status, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
-      [conversationId, senderId, receiver_id, content || '', type, file_url, reply_to_id, initialStatus]
+        (conversation_id, sender_id, receiver_id, content, type, file_url, reply_to_id, status, expires_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
+      [conversationId, senderId, receiver_id, content || '', type, file_url, reply_to_id, initialStatus, expiresAt]
     );
 
     const messageId = result.insertId;
@@ -159,6 +175,7 @@ exports.sendMessage = async (req, res) => {
       reply_to: replyInfo,
       status: initialStatus,
       deleted_for_everyone: false,
+      expires_at: expiresAt,
       created_at: new Date()
     };
 
@@ -302,5 +319,46 @@ exports.clearChat = async (req, res) => {
   } catch (error) {
     console.error('clearChat error:', error);
     return res.status(500).json({ success: false, message: 'Failed to clear chat.' });
+  }
+};
+
+// PUT /api/messages/disappear/:userId
+// Sets disappearing message timer for a 1-to-1 conversation (null, 15, 30, 60, 120, 600 minutes)
+exports.setDisappearTimer = async (req, res) => {
+  try {
+    const currentUserId = req.user.id;
+    const targetUserId = parseInt(req.params.userId, 10);
+    const rawMinutes = req.body?.minutes;
+    const allowed = [null, 15, 30, 60, 120, 600];
+
+    const minutes = rawMinutes === null || rawMinutes === '' || rawMinutes === 0 ? null : parseInt(rawMinutes, 10);
+
+    if (isNaN(targetUserId) || targetUserId === currentUserId) {
+      return res.status(400).json({ success: false, message: 'Invalid target user.' });
+    }
+
+    if (!allowed.includes(minutes)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Allowed durations: Off (null), 15m, 30m, 1h (60), 2h (120), 10h (600).'
+      });
+    }
+
+    const conversationId = await getOrCreateConversation(currentUserId, targetUserId);
+    await pool.query('UPDATE conversations SET disappear_minutes = ? WHERE id = ?', [minutes, conversationId]);
+
+    const io = req.app.get('io');
+    if (io) {
+      emitToUser(io, targetUserId, 'disappear_timer_updated', { userId: currentUserId, minutes });
+      emitToUser(io, currentUserId, 'disappear_timer_updated', { userId: targetUserId, minutes });
+    }
+
+    return res.status(200).json({
+      success: true,
+      disappear_minutes: minutes
+    });
+  } catch (error) {
+    console.error('setDisappearTimer error:', error);
+    return res.status(500).json({ success: false, message: 'Failed to update disappearing message timer.' });
   }
 };
