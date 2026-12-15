@@ -278,6 +278,18 @@ function initCallSocket(io, socket, userSockets) {
     }
   });
 
+  // 4B. CALL BUSY (client reports busy)
+  socket.on('call_busy', (data) => {
+    const targetUserId = parseInt(data?.toUserId, 10);
+    if (targetUserId) {
+      emitToUser(targetUserId, 'call_busy', {
+        callId: data?.callId,
+        fromUserId: userId,
+        reason: 'User is busy on another call'
+      });
+    }
+  });
+
   // 5. END CALL (end_call)
   socket.on('end_call', async (data) => {
     try {
