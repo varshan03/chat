@@ -70,6 +70,22 @@ exports.getMessages = async (req, res) => {
 
     const [rows] = await pool.query(query, params);
 
+    // Fetch reactions for these messages
+    const reactionsMap = new Map();
+    if (rows.length > 0) {
+      const msgIds = rows.map((m) => m.id);
+      const [reactionRows] = await pool.query(
+        'SELECT message_id, user_id, emoji FROM message_reactions WHERE message_id IN (?)',
+        [msgIds]
+      );
+      for (const r of reactionRows) {
+        if (!reactionsMap.has(r.message_id)) {
+          reactionsMap.set(r.message_id, []);
+        }
+        reactionsMap.get(r.message_id).push({ user_id: r.user_id, emoji: r.emoji });
+      }
+    }
+
     // Map messages, masking deleted_for_everyone
     const formatted = rows.map((m) => {
       const isDeleted = Boolean(m.deleted_for_everyone);
@@ -91,6 +107,7 @@ exports.getMessages = async (req, res) => {
         status: m.status,
         deleted_for_everyone: isDeleted,
         expires_at: m.expires_at,
+        reactions: isDeleted ? [] : reactionsMap.get(m.id) || [],
         created_at: m.created_at
       };
     });
@@ -176,6 +193,7 @@ exports.sendMessage = async (req, res) => {
       status: initialStatus,
       deleted_for_everyone: false,
       expires_at: expiresAt,
+      reactions: [],
       created_at: new Date()
     };
 
@@ -360,5 +378,64 @@ exports.setDisappearTimer = async (req, res) => {
   } catch (error) {
     console.error('setDisappearTimer error:', error);
     return res.status(500).json({ success: false, message: 'Failed to update disappearing message timer.' });
+  }
+};
+
+// POST /api/messages/:id/react
+// Toggle or set an emoji reaction on a message (REST fallback)
+exports.reactMessage = async (req, res) => {
+  try {
+    const currentUserId = req.user.id;
+    const messageId = parseInt(req.params.id, 10);
+    const { emoji } = req.body;
+
+    if (!messageId || !emoji) {
+      return res.status(400).json({ success: false, message: 'Message ID and emoji are required.' });
+    }
+
+    const [msgRows] = await pool.query(
+      'SELECT id, sender_id, receiver_id FROM messages WHERE id = ?',
+      [messageId]
+    );
+    if (msgRows.length === 0) {
+      return res.status(404).json({ success: false, message: 'Message not found.' });
+    }
+
+    const msg = msgRows[0];
+    if (msg.sender_id !== currentUserId && msg.receiver_id !== currentUserId) {
+      return res.status(403).json({ success: false, message: 'Not authorized.' });
+    }
+
+    const [existing] = await pool.query(
+      'SELECT id, emoji FROM message_reactions WHERE message_id = ? AND user_id = ?',
+      [messageId, currentUserId]
+    );
+
+    if (existing.length > 0 && existing[0].emoji === emoji) {
+      await pool.query('DELETE FROM message_reactions WHERE id = ?', [existing[0].id]);
+    } else {
+      await pool.query(
+        `INSERT INTO message_reactions (message_id, user_id, emoji)
+         VALUES (?, ?, ?)
+         ON DUPLICATE KEY UPDATE emoji = VALUES(emoji)`,
+        [messageId, currentUserId, emoji]
+      );
+    }
+
+    const [reactions] = await pool.query(
+      'SELECT user_id, emoji FROM message_reactions WHERE message_id = ?',
+      [messageId]
+    );
+
+    const io = req.app.get('io');
+    if (io) {
+      emitToUser(io, msg.sender_id, 'message_reaction_updated', { message_id: messageId, reactions });
+      emitToUser(io, msg.receiver_id, 'message_reaction_updated', { message_id: messageId, reactions });
+    }
+
+    return res.status(200).json({ success: true, message_id: messageId, reactions });
+  } catch (error) {
+    console.error('reactMessage error:', error);
+    return res.status(500).json({ success: false, message: 'Failed to react to message.' });
   }
 };

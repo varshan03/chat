@@ -149,6 +149,7 @@ function initSocket(io) {
           status: initialStatus,
           deleted_for_everyone: false,
           expires_at: expiresAt,
+          reactions: [],
           created_at: new Date()
         };
 
@@ -304,6 +305,74 @@ function initSocket(io) {
         if (callback) callback({ success: true });
       } catch (err) {
         console.error('[Socket] delete_message error:', err.message);
+        if (callback) callback({ success: false, error: err.message });
+      }
+    });
+
+    // 5B. REACT TO MESSAGE / PHOTO / VIDEO
+    socket.on('react_message', async (data, callback) => {
+      try {
+        const msgId = parseInt(data?.message_id, 10);
+        const emoji = String(data?.emoji || '').trim();
+
+        if (!msgId || !emoji) {
+          if (callback) callback({ success: false, error: 'Invalid reaction payload' });
+          return;
+        }
+
+        const [msgRows] = await pool.query(
+          'SELECT id, sender_id, receiver_id FROM messages WHERE id = ?',
+          [msgId]
+        );
+
+        if (msgRows.length === 0) {
+          if (callback) callback({ success: false, error: 'Message not found' });
+          return;
+        }
+
+        const msg = msgRows[0];
+        if (msg.sender_id !== userId && msg.receiver_id !== userId) {
+          if (callback) callback({ success: false, error: 'Unauthorized' });
+          return;
+        }
+
+        const [existing] = await pool.query(
+          'SELECT id, emoji FROM message_reactions WHERE message_id = ? AND user_id = ?',
+          [msgId, userId]
+        );
+
+        if (existing.length > 0 && existing[0].emoji === emoji) {
+          await pool.query('DELETE FROM message_reactions WHERE id = ?', [existing[0].id]);
+        } else {
+          await pool.query(
+            `INSERT INTO message_reactions (message_id, user_id, emoji)
+             VALUES (?, ?, ?)
+             ON DUPLICATE KEY UPDATE emoji = VALUES(emoji)`,
+            [msgId, userId, emoji]
+          );
+        }
+
+        const [reactions] = await pool.query(
+          'SELECT user_id, emoji FROM message_reactions WHERE message_id = ?',
+          [msgId]
+        );
+
+        const notifyUserIds = [msg.sender_id, msg.receiver_id];
+        for (const uId of notifyUserIds) {
+          const sockets = userSockets.get(uId);
+          if (sockets) {
+            for (const sId of sockets) {
+              io.to(sId).emit('message_reaction_updated', {
+                message_id: msgId,
+                reactions
+              });
+            }
+          }
+        }
+
+        if (callback) callback({ success: true, message_id: msgId, reactions });
+      } catch (err) {
+        console.error('[Socket] react_message error:', err.message);
         if (callback) callback({ success: false, error: err.message });
       }
     });

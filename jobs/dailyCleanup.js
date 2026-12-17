@@ -13,7 +13,18 @@ async function ensureDisappearColumns() {
   const alterations = [
     'ALTER TABLE conversations ADD COLUMN disappear_minutes INT DEFAULT NULL',
     'ALTER TABLE messages ADD COLUMN expires_at DATETIME DEFAULT NULL',
-    "ALTER TABLE messages MODIFY COLUMN type ENUM('text', 'image', 'video', 'file', 'audio') DEFAULT 'text'"
+    "ALTER TABLE messages MODIFY COLUMN type ENUM('text', 'image', 'video', 'file', 'audio') DEFAULT 'text'",
+    `CREATE TABLE IF NOT EXISTS message_reactions (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      message_id INT NOT NULL,
+      user_id INT NOT NULL,
+      emoji VARCHAR(16) NOT NULL,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE CASCADE,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+      UNIQUE KEY unique_user_msg_reaction (message_id, user_id),
+      INDEX idx_reaction_message (message_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`
   ];
 
   for (const sql of alterations) {
