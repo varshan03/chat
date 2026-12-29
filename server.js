@@ -23,8 +23,10 @@ const server = http.createServer(app);
 const PORT = process.env.PORT || 5000;
 const CLIENT_URL = process.env.CLIENT_URL || 'http://localhost:3000';
 
-// Setup Socket.IO with CORS
+// Setup Socket.IO with CORS and faster heartbeat for accurate online/offline presence
 const io = new Server(server, {
+  pingInterval: 10000,
+  pingTimeout: 10000,
   cors: {
     origin: true,
     methods: ['GET', 'POST', 'PUT', 'DELETE'],

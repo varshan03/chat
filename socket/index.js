@@ -28,7 +28,28 @@ async function getOrCreateConversation(userA, userB) {
   return inserted.insertId;
 }
 
+function isUserOnline(userId) {
+  const id = parseInt(userId, 10);
+  const sockets = userSockets.get(id);
+  return Boolean(sockets && sockets.size > 0);
+}
+
+function getOnlineUserIds() {
+  const ids = [];
+  for (const [id, sockets] of userSockets.entries()) {
+    if (sockets && sockets.size > 0) {
+      ids.push(id);
+    }
+  }
+  return ids;
+}
+
 function initSocket(io) {
+  // Clear any stale is_online flags left behind by a previous server restart/crash
+  pool.query('UPDATE users SET is_online = FALSE WHERE is_online = TRUE').catch((err) => {
+    console.warn('[Socket] Failed to reset stale online flags on startup:', err.message);
+  });
+
   // Authentication middleware for Socket.IO
   io.use((socket, next) => {
     const token = socket.handshake.auth?.token || socket.handshake.query?.token;
@@ -53,13 +74,19 @@ function initSocket(io) {
     if (!userSockets.has(userId)) {
       userSockets.set(userId, new Set());
     }
-    userSockets.get(userId).add(socket.id);
+    const socketsForUser = userSockets.get(userId);
+    socketsForUser.add(socket.id);
+
+    // Send exact live online users list to this newly connected client
+    socket.emit('online_users_list', { userIds: getOnlineUserIds() });
 
     // Update user status in database to online
     try {
       await pool.query('UPDATE users SET is_online = TRUE, last_seen = NOW() WHERE id = ?', [userId]);
-      // Broadcast user_online to all connected clients
-      io.emit('user_online', { userId, is_online: true });
+      // Broadcast user_online to all connected clients when first socket connects
+      if (socketsForUser.size === 1) {
+        io.emit('user_online', { userId, is_online: true });
+      }
 
       // Check any pending messages sent to this user that were 'sent' and mark them 'delivered'
       const [pendingRows] = await pool.query(
@@ -470,4 +497,4 @@ function emitToUser(io, userId, event, payload) {
   return true;
 }
 
-module.exports = { initSocket, emitToUser };
+module.exports = { initSocket, emitToUser, isUserOnline, getOnlineUserIds };

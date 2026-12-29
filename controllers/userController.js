@@ -1,4 +1,5 @@
 const pool = require('../config/db');
+const { isUserOnline } = require('../socket');
 
 // GET /api/users
 // Returns other users with last message preview and unread count
@@ -77,7 +78,7 @@ exports.getUsers = async (req, res) => {
 
         return {
           ...u,
-          is_online: Boolean(u.is_online),
+          is_online: isUserOnline(u.id),
           last_message: lastMessage,
           unread_count: unreadCount
         };
