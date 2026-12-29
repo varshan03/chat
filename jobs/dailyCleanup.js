@@ -13,6 +13,7 @@ async function ensureDisappearColumns() {
   const alterations = [
     'ALTER TABLE conversations ADD COLUMN disappear_minutes INT DEFAULT NULL',
     'ALTER TABLE messages ADD COLUMN expires_at DATETIME DEFAULT NULL',
+    'ALTER TABLE messages ADD COLUMN is_edited BOOLEAN DEFAULT FALSE',
     "ALTER TABLE messages MODIFY COLUMN type ENUM('text', 'image', 'video', 'file', 'audio') DEFAULT 'text'",
     `CREATE TABLE IF NOT EXISTS message_reactions (
       id INT AUTO_INCREMENT PRIMARY KEY,

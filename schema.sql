@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS messages (
   deleted_for_everyone BOOLEAN DEFAULT FALSE,
   deleted_by_sender BOOLEAN DEFAULT FALSE,
   deleted_by_receiver BOOLEAN DEFAULT FALSE,
+  is_edited BOOLEAN DEFAULT FALSE,
   expires_at DATETIME DEFAULT NULL,
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,

@@ -48,7 +48,7 @@ exports.getMessages = async (req, res) => {
     let query = `
       SELECT 
         m.id, m.conversation_id, m.sender_id, m.receiver_id, m.content, m.type, m.file_url,
-        m.reply_to_id, m.status, m.deleted_for_everyone, m.expires_at, m.created_at,
+        m.reply_to_id, m.status, m.deleted_for_everyone, m.is_edited, m.expires_at, m.created_at,
         r.content AS reply_content, r.type AS reply_type, r.sender_id AS reply_sender_id
       FROM messages m
       LEFT JOIN messages r ON m.reply_to_id = r.id
@@ -106,6 +106,7 @@ exports.getMessages = async (req, res) => {
         } : null,
         status: m.status,
         deleted_for_everyone: isDeleted,
+        is_edited: Boolean(m.is_edited),
         expires_at: m.expires_at,
         reactions: isDeleted ? [] : reactionsMap.get(m.id) || [],
         created_at: m.created_at
@@ -192,6 +193,7 @@ exports.sendMessage = async (req, res) => {
       reply_to: replyInfo,
       status: initialStatus,
       deleted_for_everyone: false,
+      is_edited: false,
       expires_at: expiresAt,
       reactions: [],
       created_at: new Date()
@@ -437,5 +439,56 @@ exports.reactMessage = async (req, res) => {
   } catch (error) {
     console.error('reactMessage error:', error);
     return res.status(500).json({ success: false, message: 'Failed to react to message.' });
+  }
+};
+
+// PUT /api/messages/:id
+// Edit an existing sent text message
+exports.editMessage = async (req, res) => {
+  try {
+    const currentUserId = req.user.id;
+    const messageId = parseInt(req.params.id, 10);
+    const newContent = typeof req.body?.content === 'string' ? req.body.content.trim() : '';
+
+    if (!messageId || !newContent) {
+      return res.status(400).json({ success: false, message: 'Message ID and non-empty content are required.' });
+    }
+
+    const [rows] = await pool.query(
+      'SELECT id, conversation_id, sender_id, receiver_id, type, deleted_for_everyone FROM messages WHERE id = ?',
+      [messageId]
+    );
+
+    if (rows.length === 0) {
+      return res.status(404).json({ success: false, message: 'Message not found.' });
+    }
+
+    const msg = rows[0];
+    if (msg.sender_id !== currentUserId) {
+      return res.status(403).json({ success: false, message: 'You can only edit your own messages.' });
+    }
+    if (msg.type !== 'text' || msg.deleted_for_everyone) {
+      return res.status(400).json({ success: false, message: 'Only active text messages can be edited.' });
+    }
+
+    await pool.query('UPDATE messages SET content = ?, is_edited = TRUE WHERE id = ?', [newContent, messageId]);
+
+    const payload = {
+      message_id: messageId,
+      conversation_id: msg.conversation_id,
+      content: newContent,
+      is_edited: true
+    };
+
+    const io = req.app.get('io');
+    if (io) {
+      emitToUser(io, msg.sender_id, 'message_edited', payload);
+      emitToUser(io, msg.receiver_id, 'message_edited', payload);
+    }
+
+    return res.status(200).json({ success: true, ...payload });
+  } catch (error) {
+    console.error('editMessage error:', error);
+    return res.status(500).json({ success: false, message: 'Failed to edit message.' });
   }
 };

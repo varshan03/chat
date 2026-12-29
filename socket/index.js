@@ -148,6 +148,7 @@ function initSocket(io) {
           reply_to: replyInfo,
           status: initialStatus,
           deleted_for_everyone: false,
+          is_edited: false,
           expires_at: expiresAt,
           reactions: [],
           created_at: new Date()
@@ -373,6 +374,63 @@ function initSocket(io) {
         if (callback) callback({ success: true, message_id: msgId, reactions });
       } catch (err) {
         console.error('[Socket] react_message error:', err.message);
+        if (callback) callback({ success: false, error: err.message });
+      }
+    });
+
+    // 5C. EDIT SENT TEXT MESSAGE
+    socket.on('edit_message', async (data, callback) => {
+      try {
+        const msgId = parseInt(data?.message_id, 10);
+        const newContent = typeof data?.content === 'string' ? data.content.trim() : '';
+
+        if (!msgId || !newContent) {
+          if (callback) callback({ success: false, error: 'Invalid edit payload' });
+          return;
+        }
+
+        const [msgRows] = await pool.query(
+          'SELECT id, conversation_id, sender_id, receiver_id, type, deleted_for_everyone FROM messages WHERE id = ?',
+          [msgId]
+        );
+
+        if (msgRows.length === 0) {
+          if (callback) callback({ success: false, error: 'Message not found' });
+          return;
+        }
+
+        const msg = msgRows[0];
+        if (msg.sender_id !== userId) {
+          if (callback) callback({ success: false, error: 'You can only edit your own messages' });
+          return;
+        }
+        if (msg.type !== 'text' || msg.deleted_for_everyone) {
+          if (callback) callback({ success: false, error: 'Only active text messages can be edited' });
+          return;
+        }
+
+        await pool.query('UPDATE messages SET content = ?, is_edited = TRUE WHERE id = ?', [newContent, msgId]);
+
+        const payload = {
+          message_id: msgId,
+          conversation_id: msg.conversation_id,
+          content: newContent,
+          is_edited: true
+        };
+
+        const notifyUserIds = [msg.sender_id, msg.receiver_id];
+        for (const uId of notifyUserIds) {
+          const sockets = userSockets.get(uId);
+          if (sockets) {
+            for (const sId of sockets) {
+              io.to(sId).emit('message_edited', payload);
+            }
+          }
+        }
+
+        if (callback) callback({ success: true, ...payload });
+      } catch (err) {
+        console.error('[Socket] edit_message error:', err.message);
         if (callback) callback({ success: false, error: err.message });
       }
     });
