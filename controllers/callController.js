@@ -48,3 +48,19 @@ exports.getCalls = async (req, res) => {
     return res.status(500).json({ success: false, message: 'Failed to retrieve call history.' });
   }
 };
+
+// DELETE /api/calls/clear
+// Clears all call logs involving the authenticated user
+exports.clearCalls = async (req, res) => {
+  try {
+    const currentUserId = req.user.id;
+    await pool.query('DELETE FROM calls WHERE caller_id = ? OR receiver_id = ?', [
+      currentUserId,
+      currentUserId
+    ]);
+    return res.status(200).json({ success: true, message: 'Call logs cleared.' });
+  } catch (error) {
+    console.error('clearCalls error:', error);
+    return res.status(500).json({ success: false, message: 'Failed to clear call logs.' });
+  }
+};

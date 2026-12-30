@@ -333,6 +333,11 @@ exports.clearChat = async (req, res) => {
         'UPDATE messages SET deleted_by_receiver = TRUE WHERE conversation_id = ? AND receiver_id = ?',
         [conversationId, currentUserId]
       );
+      // Hard-delete rows where both participants have cleared/deleted to save Clever Cloud storage
+      await pool.query(
+        'DELETE FROM messages WHERE conversation_id = ? AND deleted_by_sender = TRUE AND deleted_by_receiver = TRUE',
+        [conversationId]
+      );
     }
 
     return res.status(200).json({ success: true, message: 'Chat cleared.', mode });

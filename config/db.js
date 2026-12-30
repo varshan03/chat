@@ -16,7 +16,7 @@ const pool = mysql.createPool({
   database: dbName,
   port: dbPort,
   waitForConnections: true,
-  connectionLimit: parseInt(process.env.DB_CONNECTION_LIMIT, 10) || 5,
+  connectionLimit: parseInt(process.env.DB_CONNECTION_LIMIT, 10) || 4,
   queueLimit: 0,
   enableKeepAlive: true,
   keepAliveInitialDelay: 10000,
